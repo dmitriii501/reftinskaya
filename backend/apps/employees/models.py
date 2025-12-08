@@ -1,8 +1,10 @@
 from django.db import models
 from django.utils.translation import gettext_lazy as _
 from django.utils import timezone
-from datetime import date
+from django.db.models import Q
+from datetime import date, timedelta
 from apps.authentication.models import User
+from apps.core.utils import generate_employee_id
 
 
 def calculate_age(birth_date):
@@ -11,6 +13,42 @@ def calculate_age(birth_date):
         return None
     today = date.today()
     return today.year - birth_date.year - ((today.month, today.day) < (birth_date.month, birth_date.day))
+
+
+class EmployeeManager(models.Manager):
+    """Менеджер для сложных запросов сотрудников"""
+    
+    def active(self):
+        """Активные (не архивированные) сотрудники"""
+        return self.filter(is_archived=False)
+    
+    def needing_accommodation(self):
+        """Сотрудники, нуждающиеся в жилье"""
+        return self.filter(needs_accommodation=True, is_archived=False)
+    
+    def available_for_assignment(self, start_date, end_date):
+        """Сотрудники, доступные для назначения на период"""
+        from apps.outsourcing_plan.models import OutsourcingOperation
+        
+        # Сотрудники, которые уже назначены на пересекающиеся периоды
+        assigned_employee_ids = OutsourcingOperation.objects.filter(
+            start_date__lte=end_date,
+            end_date__gte=start_date
+        ).values_list('employee_id', flat=True)
+        
+        return self.active().exclude(id__in=assigned_employee_ids)
+    
+    def in_reserve(self):
+        """Сотрудники в резерве"""
+        return self.active().filter(status='in_reserve')
+    
+    def in_plan(self):
+        """Сотрудники в плане"""
+        return self.active().filter(status='in_plan')
+    
+    def working(self):
+        """Работающие сотрудники"""
+        return self.active().filter(status='working')
 
 
 class Employee(models.Model):
@@ -54,6 +92,8 @@ class Employee(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     
+    objects = EmployeeManager()
+    
     class Meta:
         verbose_name = _('Сотрудник')
         verbose_name_plural = _('Сотрудники')
@@ -61,12 +101,20 @@ class Employee(models.Model):
         indexes = [
             models.Index(fields=['status', 'is_archived']),
             models.Index(fields=['employee_id']),
+            models.Index(fields=['needs_accommodation', 'is_archived']),
         ]
     
     def __str__(self):
         return f"{self.last_name} {self.first_name} ({self.employee_id})"
     
     def save(self, *args, **kwargs):
+        # Автогенерация уникального ID при создании
+        if not self.employee_id:
+            self.employee_id = generate_employee_id()
+            # Проверка на уникальность
+            while Employee.objects.filter(employee_id=self.employee_id).exists():
+                self.employee_id = generate_employee_id()
+        
         # Автоматический расчет возраста
         if self.birth_date:
             self.age = calculate_age(self.birth_date)
@@ -75,7 +123,45 @@ class Employee(models.Model):
         if self.accommodation_address and not self.needs_accommodation:
             self.needs_accommodation = True
         
+        # Страна по умолчанию для РФ
+        if self.citizenship == 'RF' and not hasattr(self, '_country_set'):
+            # Можно добавить поле country если нужно
+        
         super().save(*args, **kwargs)
+    
+    def get_full_name(self):
+        """Полное ФИО сотрудника"""
+        parts = [self.last_name, self.first_name]
+        if self.middle_name:
+            parts.append(self.middle_name)
+        return ' '.join(parts)
+    
+    def update_status(self):
+        """Автоматическое обновление статуса сотрудника"""
+        from apps.outsourcing_plan.models import OutsourcingOperation
+        today = date.today()
+        
+        # Проверка текущих назначений
+        current_assignments = OutsourcingOperation.objects.filter(
+            employee=self,
+            start_date__lte=today,
+            end_date__gte=today
+        )
+        
+        # Проверка будущих назначений
+        future_assignments = OutsourcingOperation.objects.filter(
+            employee=self,
+            start_date__gt=today
+        )
+        
+        if current_assignments.exists():
+            self.status = 'working'
+        elif future_assignments.exists():
+            self.status = 'in_plan'
+        else:
+            self.status = 'in_reserve'
+        
+        self.save(update_fields=['status'])
 
 
 class EmployeeDocument(models.Model):

@@ -1,9 +1,11 @@
 from django.db import models
 from django.utils.translation import gettext_lazy as _
 from django.core.validators import MinValueValidator
+from django.core.exceptions import ValidationError
 from decimal import Decimal
 from apps.authentication.models import User
 from apps.employees.models import Employee
+from apps.core.utils import generate_booking_id
 
 
 class AccommodationPlace(models.Model):
@@ -60,11 +62,43 @@ class AccommodationBooking(models.Model):
     def __str__(self):
         return f"Бронь {self.booking_id} - {self.employee} ({self.check_in_date} - {self.check_out_date})"
     
+    def clean(self):
+        """Валидация данных"""
+        if self.check_in_date and self.check_out_date:
+            if self.check_out_date < self.check_in_date:
+                raise ValidationError({'check_out_date': 'Дата выезда не может быть раньше даты заезда'})
+        
+        # Проверка что сотрудник нуждается в жилье
+        if self.employee and not self.employee.needs_accommodation:
+            raise ValidationError({'employee': 'Сотрудник не нуждается в жилье'})
+        
+        # Проверка пересечений дат
+        if self.employee and self.check_in_date and self.check_out_date:
+            overlapping = AccommodationBooking.objects.filter(
+                employee=self.employee,
+                check_in_date__lte=self.check_out_date,
+                check_out_date__gte=self.check_in_date
+            ).exclude(pk=self.pk if self.pk else None)
+            
+            if overlapping.exists():
+                raise ValidationError('У сотрудника уже есть бронь на этот период')
+    
     def save(self, *args, **kwargs):
+        # Автогенерация уникального ID при создании
+        if not self.booking_id:
+            self.booking_id = generate_booking_id()
+            # Проверка на уникальность
+            while AccommodationBooking.objects.filter(booking_id=self.booking_id).exists():
+                self.booking_id = generate_booking_id()
+        
+        # Валидация перед сохранением
+        self.full_clean()
+        
         # Автоматический расчет стоимости
         if self.place and self.check_in_date and self.check_out_date:
             days = (self.check_out_date - self.check_in_date).days + 1
             if days > 0:
                 self.total_cost = Decimal(str(days)) * self.place.price_per_day
+        
         super().save(*args, **kwargs)
 

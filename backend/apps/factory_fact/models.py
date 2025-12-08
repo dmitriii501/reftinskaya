@@ -1,8 +1,11 @@
 from django.db import models
 from django.utils.translation import gettext_lazy as _
 from django.utils import timezone
+from django.core.exceptions import ValidationError
+from datetime import date, datetime, time
 from apps.authentication.models import User
 from apps.outsourcing_plan.models import OutsourcingPlan, OutsourcingOperation
+from apps.core.utils import generate_explanation_id
 
 
 class WorkFact(models.Model):
@@ -37,6 +40,35 @@ class WorkFact(models.Model):
     
     def __str__(self):
         return f"{self.outsourcing_operation.employee} - {self.work_date}"
+    
+    def clean(self):
+        """Валидация данных"""
+        # Проверка что дата не в будущем (для создания пояснений)
+        if self.work_date > date.today():
+            raise ValidationError({'work_date': 'Нельзя фиксировать работу за будущую дату'})
+        
+        # Проверка времени
+        if self.start_time and self.end_time:
+            if self.end_time <= self.start_time:
+                raise ValidationError({'end_time': 'Время окончания должно быть позже времени начала'})
+    
+    def can_be_edited(self):
+        """Проверка возможности редактирования"""
+        # Редактирование только для текущих/будущих дат
+        today = date.today()
+        return self.work_date >= today
+    
+    def save(self, *args, **kwargs):
+        # Валидация перед сохранением
+        self.full_clean()
+        
+        # При перестановке сотрудника на другую операцию
+        if self.moved_to_operation:
+            # Обновление операции для последующих дней
+            # Это должно обрабатываться в сигналах или задачах
+            pass
+        
+        super().save(*args, **kwargs)
 
 
 class Explanation(models.Model):
@@ -47,6 +79,7 @@ class Explanation(models.Model):
     
     # Фиксация создателя
     created_by = models.ForeignKey(User, on_delete=models.PROTECT, related_name='created_explanations', verbose_name=_('Создано'))
+    created_by_position = models.CharField(max_length=200, blank=True, verbose_name=_('Должность создателя'))
     created_at = models.DateTimeField(auto_now_add=True)
     
     class Meta:
@@ -56,4 +89,30 @@ class Explanation(models.Model):
     
     def __str__(self):
         return f"Пояснение {self.explanation_id} для {self.work_fact}"
+    
+    def clean(self):
+        """Валидация данных"""
+        # Пояснения можно создавать только для текущей даты (до 00:00)
+        if self.work_fact.work_date < date.today():
+            raise ValidationError('Пояснения можно создавать только для текущей даты')
+    
+    def save(self, *args, **kwargs):
+        # Автогенерация уникального ID при создании
+        if not self.explanation_id:
+            self.explanation_id = generate_explanation_id()
+            # Проверка на уникальность
+            while Explanation.objects.filter(explanation_id=self.explanation_id).exists():
+                self.explanation_id = generate_explanation_id()
+        
+        # Автоподстановка должности создателя
+        if not self.created_by_position and self.created_by and self.created_by.role:
+            self.created_by_position = self.created_by.role.get_name_display()
+        
+        # Валидация перед сохранением
+        self.full_clean()
+        
+        super().save(*args, **kwargs)
+        
+        # Отправка уведомления Мастеру от Аутсорсера
+        # Это будет обработано в сигналах
 

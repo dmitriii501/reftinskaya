@@ -1,7 +1,9 @@
 from django.db import models
 from django.utils.translation import gettext_lazy as _
+from django.core.exceptions import ValidationError
 from apps.authentication.models import User
 from apps.factory_fact.models import WorkFact, Explanation
+from apps.core.utils import generate_explanation_id
 
 
 class OutsourcingWorkFact(models.Model):
@@ -37,6 +39,7 @@ class OutsourcingExplanation(models.Model):
     
     # Фиксация создателя
     created_by = models.ForeignKey(User, on_delete=models.PROTECT, related_name='created_outsourcing_explanations', verbose_name=_('Создано'))
+    created_by_position = models.CharField(max_length=200, blank=True, verbose_name=_('Должность создателя'))
     created_at = models.DateTimeField(auto_now_add=True)
     
     class Meta:
@@ -46,4 +49,21 @@ class OutsourcingExplanation(models.Model):
     
     def __str__(self):
         return f"Пояснение {self.explanation_id} от Аутсорсера"
+    
+    def save(self, *args, **kwargs):
+        # Автогенерация уникального ID при создании
+        if not self.explanation_id:
+            self.explanation_id = generate_explanation_id()
+            # Проверка на уникальность
+            while OutsourcingExplanation.objects.filter(explanation_id=self.explanation_id).exists():
+                self.explanation_id = generate_explanation_id()
+        
+        # Автоподстановка должности создателя
+        if not self.created_by_position and self.created_by and self.created_by.role:
+            self.created_by_position = self.created_by.role.get_name_display()
+        
+        super().save(*args, **kwargs)
+        
+        # Отправка уведомления Мастеру от Фабрики
+        # Это будет обработано в сигналах
 

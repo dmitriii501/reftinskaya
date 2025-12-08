@@ -41,6 +41,7 @@ INSTALLED_APPS = [
     'django_extensions',
     
     # Local apps
+    'apps.core',
     'apps.authentication',
     'apps.factory_plan',
     'apps.hr_plan',

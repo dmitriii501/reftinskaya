@@ -1,5 +1,7 @@
 from django.db import models
 from django.utils.translation import gettext_lazy as _
+from django.core.exceptions import ValidationError
+from django.utils import timezone
 from apps.authentication.models import User
 from apps.hr_plan.models import HRPlan
 
@@ -33,6 +35,26 @@ class OutsourcingPlan(models.Model):
     
     def __str__(self):
         return f"План аутсорсинга для {self.hr_plan.production_plan.plan_id}"
+    
+    def can_be_edited(self):
+        """Проверка возможности редактирования"""
+        return self.status in ['received', 'rejected']
+    
+    def send_for_approval(self):
+        """Отправка на согласование"""
+        self.status = 'pending_approval'
+        self.sent_at = timezone.now()
+        self.save()
+    
+    def approve(self):
+        """Утверждение плана"""
+        self.status = 'approved'
+        self.save()
+    
+    def reject(self):
+        """Отклонение плана"""
+        self.status = 'rejected'
+        self.save()
 
 
 class OutsourcingOperation(models.Model):
@@ -53,4 +75,31 @@ class OutsourcingOperation(models.Model):
     
     def __str__(self):
         return f"{self.employee} - {self.hr_operation} ({self.start_date} - {self.end_date})"
+    
+    def clean(self):
+        """Валидация данных"""
+        if self.start_date and self.end_date:
+            if self.end_date < self.start_date:
+                raise ValidationError({'end_date': 'Дата окончания не может быть раньше даты начала'})
+        
+        # Проверка пересечений дат для сотрудника
+        if self.employee and self.start_date and self.end_date:
+            overlapping = OutsourcingOperation.objects.filter(
+                employee=self.employee,
+                start_date__lte=self.end_date,
+                end_date__gte=self.start_date
+            ).exclude(pk=self.pk if self.pk else None)
+            
+            if overlapping.exists():
+                raise ValidationError('У сотрудника уже есть назначение на пересекающийся период')
+    
+    def save(self, *args, **kwargs):
+        # Валидация перед сохранением
+        self.full_clean()
+        
+        super().save(*args, **kwargs)
+        
+        # Обновление статуса сотрудника
+        if self.employee:
+            self.employee.update_status()
 
