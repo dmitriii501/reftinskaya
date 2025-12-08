@@ -1,0 +1,107 @@
+from django.db import models
+from django.utils.translation import gettext_lazy as _
+from django.utils import timezone
+from datetime import date
+from apps.authentication.models import User
+
+
+def calculate_age(birth_date):
+    """Вычисление возраста по дате рождения"""
+    if not birth_date:
+        return None
+    today = date.today()
+    return today.year - birth_date.year - ((today.month, today.day) < (birth_date.month, birth_date.day))
+
+
+class Employee(models.Model):
+    """Профиль временного сотрудника"""
+    STATUS_CHOICES = [
+        ('in_reserve', 'В резерве'),
+        ('in_plan', 'В плане'),
+        ('working', 'Работает'),
+    ]
+    
+    CITIZENSHIP_CHOICES = [
+        ('RF', 'Российская Федерация'),
+        ('OTHER', 'Другое'),
+    ]
+    
+    employee_id = models.CharField(max_length=50, unique=True, verbose_name=_('ID сотрудника'))
+    
+    # Основная информация
+    first_name = models.CharField(max_length=100, verbose_name=_('Имя'))
+    last_name = models.CharField(max_length=100, verbose_name=_('Фамилия'))
+    middle_name = models.CharField(max_length=100, blank=True, verbose_name=_('Отчество'))
+    birth_date = models.DateField(verbose_name=_('Дата рождения'))
+    age = models.IntegerField(null=True, blank=True, verbose_name=_('Возраст'))
+    citizenship = models.CharField(max_length=10, choices=CITIZENSHIP_CHOICES, default='RF', verbose_name=_('Гражданство'))
+    
+    # Контакты
+    phone = models.CharField(max_length=20, verbose_name=_('Телефон'))
+    email = models.EmailField(blank=True, null=True, verbose_name=_('Email'))
+    
+    # Проживание
+    needs_accommodation = models.BooleanField(default=False, verbose_name=_('Нуждается в жилье'))
+    accommodation_address = models.CharField(max_length=500, blank=True, verbose_name=_('Адрес проживания'))
+    
+    # Статус
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='in_reserve', verbose_name=_('Статус'))
+    is_archived = models.BooleanField(default=False, verbose_name=_('Архивирован'))
+    
+    # Связь с пользователем системы (если есть)
+    user = models.OneToOneField(User, on_delete=models.SET_NULL, null=True, blank=True, related_name='employee_profile', verbose_name=_('Пользователь'))
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        verbose_name = _('Сотрудник')
+        verbose_name_plural = _('Сотрудники')
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['status', 'is_archived']),
+            models.Index(fields=['employee_id']),
+        ]
+    
+    def __str__(self):
+        return f"{self.last_name} {self.first_name} ({self.employee_id})"
+    
+    def save(self, *args, **kwargs):
+        # Автоматический расчет возраста
+        if self.birth_date:
+            self.age = calculate_age(self.birth_date)
+        
+        # Автоподстановка адреса в "Нуждается в жилье"
+        if self.accommodation_address and not self.needs_accommodation:
+            self.needs_accommodation = True
+        
+        super().save(*args, **kwargs)
+
+
+class EmployeeDocument(models.Model):
+    """Документы сотрудника"""
+    DOCUMENT_TYPES = [
+        ('passport', 'Паспорт'),
+        ('work_permit', 'Разрешение на работу'),
+        ('migration_card', 'Миграционная карта'),
+        ('other', 'Другое'),
+    ]
+    
+    employee = models.ForeignKey(Employee, on_delete=models.CASCADE, related_name='documents', verbose_name=_('Сотрудник'))
+    document_type = models.CharField(max_length=50, choices=DOCUMENT_TYPES, verbose_name=_('Тип документа'))
+    document_number = models.CharField(max_length=100, verbose_name=_('Номер документа'))
+    issue_date = models.DateField(verbose_name=_('Дата выдачи'))
+    expiry_date = models.DateField(null=True, blank=True, verbose_name=_('Дата окончания действия'))
+    file = models.FileField(upload_to='documents/', blank=True, null=True, verbose_name=_('Файл'))
+    
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        verbose_name = _('Документ сотрудника')
+        verbose_name_plural = _('Документы сотрудников')
+        ordering = ['-created_at']
+    
+    def __str__(self):
+        return f"{self.employee} - {self.get_document_type_display()}"
+
