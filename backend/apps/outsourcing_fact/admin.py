@@ -11,7 +11,7 @@ class OutsourcingWorkFactAdmin(admin.ModelAdmin):
 
 @admin.register(OutsourcingExplanation)
 class OutsourcingExplanationAdmin(admin.ModelAdmin):
-    list_display = ['explanation_id', 'explanation', 'created_by', 'created_at']
+    list_display = ['explanation_code', 'explanation', 'created_by', 'created_at']
     list_filter = ['created_at']
-    search_fields = ['explanation_id', 'text']
+    search_fields = ['explanation_code', 'text']
 

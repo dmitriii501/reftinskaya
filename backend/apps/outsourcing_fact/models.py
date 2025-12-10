@@ -34,7 +34,7 @@ class OutsourcingWorkFact(models.Model):
 class OutsourcingExplanation(models.Model):
     """Пояснения от Мастера Аутсорсера"""
     explanation = models.ForeignKey(Explanation, on_delete=models.CASCADE, related_name='outsourcing_explanations', verbose_name=_('Пояснение'))
-    explanation_id = models.CharField(max_length=50, unique=True, verbose_name=_('ID пояснения'))
+    explanation_code = models.CharField(max_length=50, unique=True, verbose_name=_('ID пояснения'))
     text = models.TextField(verbose_name=_('Текст пояснения'))
     
     # Фиксация создателя
@@ -48,15 +48,15 @@ class OutsourcingExplanation(models.Model):
         ordering = ['created_at']
     
     def __str__(self):
-        return f"Пояснение {self.explanation_id} от Аутсорсера"
+        return f"Пояснение {self.explanation_code} от Аутсорсера"
     
     def save(self, *args, **kwargs):
         # Автогенерация уникального ID при создании
-        if not self.explanation_id:
-            self.explanation_id = generate_explanation_id()
+        if not self.explanation_code:
+            self.explanation_code = generate_explanation_id()
             # Проверка на уникальность
-            while OutsourcingExplanation.objects.filter(explanation_id=self.explanation_id).exists():
-                self.explanation_id = generate_explanation_id()
+            while OutsourcingExplanation.objects.filter(explanation_code=self.explanation_code).exists():
+                self.explanation_code = generate_explanation_id()
         
         # Автоподстановка должности создателя
         if not self.created_by_position and self.created_by and self.created_by.role:

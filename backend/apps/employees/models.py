@@ -125,7 +125,8 @@ class Employee(models.Model):
         
         # Страна по умолчанию для РФ
         if self.citizenship == 'RF' and not hasattr(self, '_country_set'):
-            # Можно добавить поле country если нужно
+            # Зарезервировано под установку страны по умолчанию; без страны просто пропускаем
+            pass
         
         super().save(*args, **kwargs)
     

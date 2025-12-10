@@ -65,7 +65,7 @@ def notify_on_explanation(sender, instance, created, **kwargs):
             pass
 
 
-@receiver(post_save, sender='apps.outsourcing_fact.OutsourcingExplanation')
+@receiver(post_save, sender='outsourcing_fact.OutsourcingExplanation')
 def notify_on_outsourcing_explanation(sender, instance, created, **kwargs):
     """Отправка уведомления при создании пояснения от Мастера Аутсорсера"""
     if created:
